@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="robots" content="noindex, nofollow">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>点検スキャナー V28.6</title>
+    <title>点検スキャナー V28.7</title>
 
     <!-- ★V25.0: 予備保存（IndexedDB）。竹内_点検スキャナーの「念のための二重保存」を移植。画面にボタン等は出さない。
          強制終了で主の保存（localStorage）が書き遅れても、起動時に予備の方が台数が多ければそちらを戻し、そのときだけ知らせる -->
@@ -174,6 +174,45 @@
         /* ★ 右下・左下の配置 */
         #btn-torch { right: 10px; }
         #btn-torch-left { left: 10px; }
+
+        /* ★V28.7: カメラ画面の「マクロ」トグル（左下ライトボタンの上。④封印の登録ボタン left:80px とは重ならない） */
+        #s4-macro-tg {
+            display: none;                 /* 自動マクロに使えるカメラがある機種だけ JS が表示する */
+            position: absolute;
+            left: 10px;                    /* 左下ライトの真上。幅もライトと同じ60px（④封印の登録ボタン left:80px と重ならない） */
+            bottom: 76px;                  /* ライト（下10px＋高さ60px）の上に6pxあける */
+            width: 60px; height: auto; min-height: 0;   /* 全体の button { width:100% } に負けない */
+            margin: 0;
+            padding: 4px 0 5px;
+            flex-direction: column;        /* 「マクロ」の文字の下にスイッチ */
+            align-items: center;
+            gap: 3px;
+            border: none;
+            border-radius: 14px;
+            background: rgba(0,0,0,0.55);
+            color: #fff;
+            font-size: 12px;
+            font-weight: bold;
+            line-height: 1;
+            z-index: 100;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none; user-select: none;
+        }
+        #s4-macro-tg .s4-sw {              /* 小さいスイッチ本体（OFF＝灰） */
+            position: relative; display: inline-block;
+            width: 34px; height: 20px; border-radius: 10px;
+            background: #9ca3af; transition: background 0.2s;
+        }
+        #s4-macro-tg .s4-knob {
+            position: absolute; top: 2px; left: 2px;
+            width: 16px; height: 16px; border-radius: 50%;
+            background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.4);
+            transition: left 0.2s;
+        }
+        #s4-macro-tg.on .s4-sw { background: #34c759; }   /* ON＝緑 */
+        #s4-macro-tg.on .s4-knob { left: 16px; }
+        #s4-macro-tg.busy { opacity: 0.5; }                /* カメラ切替中 */
 
         .torch-btn.torch-on {
             background: #fbbf24;
@@ -1178,7 +1217,7 @@
          onmousedown="event.preventDefault(); hidePrevShopToast();"></div>
 
     <div id="setup-screen" class="card">
-        <div class="version-tag">V28.6</div>
+        <div class="version-tag">V28.7</div>
         <h3>初期設定</h3>
         <input type="number" inputmode="numeric" id="staff-id" placeholder="社員番号 (5桁)">
         <input type="number" inputmode="numeric" id="shop-id" placeholder="店舗番号 (2桁)" oninput="updateShopName()">
@@ -1201,7 +1240,7 @@
 
     <div id="main-app" style="display:none;">
         <div class="card">
-            <div class="version-tag">V28.6</div>
+            <div class="version-tag">V28.7</div>
 
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                 <div id="status" class="status-badge">① 台番号</div>
@@ -1218,6 +1257,8 @@
                     <div id="reader"></div>
                     <button id="btn-torch" type="button" class="torch-btn" onclick="toggleTorch()" title="ライトON/OFF">💡</button>
                     <button id="btn-torch-left" type="button" class="torch-btn" onclick="toggleTorch()" title="ライトON/OFF">💡</button>
+                    <!-- ★V28.7: マクロのトグル（ON＝自動マクロ／OFF＝通常）。初期設定画面の「📷 カメラ」と同じ設定を切り替える -->
+                    <button id="s4-macro-tg" type="button" role="switch" aria-label="マクロ切替" onclick="s4ToggleMacro()">マクロ<span class="s4-sw"><span class="s4-knob"></span></span></button>
                     <!-- ★ V18.5: 封印登録ボタン（上・下の2か所）。封印を1枚読むまでは非表示。
                          表示制御は updateSealRegisterButton() が一括で行う。 -->
                     <button id="btn-seal-register-top"    type="button" class="seal-register-btn" onclick="askSealRegister()">封印登録</button>
@@ -1424,11 +1465,35 @@
                 };
             }
         } catch (e) { console.warn("[V28.6] applyConstraints の差し替え失敗", e); }
+        const S4_MACRO_KIND_KEY = "cameraMacroKindV1";   // ★V28.7: トグルONで戻す自動マクロの種類（macro|macrowide）
+        let s4HasMacro = false;                           // ★V28.7: この端末に自動マクロ用のカメラがあるか（本体カメラ起動時に判定）
+        let s4Switching = false;                          // ★V28.7: トグルでカメラを切替中
         function s4CamPref() { try { return localStorage.getItem(S4_CAM_KEY) || "macro"; } catch (e) { return "macro"; } }
         function s4SetCam(v) {
             try { localStorage.setItem(S4_CAM_KEY, v); } catch (e) {}
+            if (v !== "normal") { try { localStorage.setItem(S4_MACRO_KIND_KEY, v); } catch (e) {} }   // ★V28.7
             s4ReopenedOnce = false;
             s4ShowCam();
+            s4UpdateMacroToggle();   // ★V28.7
+        }
+        // ★V28.7: カメラ画面のマクロトグルの表示（対応機種だけ出す・ON/OFFの見た目）
+        function s4UpdateMacroToggle() {
+            const b = document.getElementById('s4-macro-tg'); if (!b) return;
+            const on = s4CamPref() !== "normal";
+            b.style.display = s4HasMacro ? 'flex' : 'none';
+            b.classList.toggle('on', on);
+            b.classList.toggle('busy', s4Switching);
+            b.setAttribute('aria-checked', on ? 'true' : 'false');
+        }
+        // ★V28.7: トグルを押した → 設定を切り替えて本体カメラを開き直す
+        async function s4ToggleMacro() {
+            if (s4Switching) return;                       // 切替中の連打は無視
+            let kind = "macro"; try { kind = localStorage.getItem(S4_MACRO_KIND_KEY) || "macro"; } catch (e) {}
+            const next = (s4CamPref() === "normal") ? kind : "normal";
+            s4SetCam(next);
+            s4Switching = true; s4UpdateMacroToggle();
+            try { await waitMainScannerIdle(); await initScanner(); }
+            finally { s4Switching = false; s4UpdateMacroToggle(); }
         }
         // 初期設定画面の表示（選択値＋前回実際に使ったカメラ）
         function s4ShowCam() {
@@ -1486,6 +1551,11 @@
                     const z = (t.getSettings && t.getSettings().zoom);
                     if (z) zoomTxt = " ズーム" + (Math.round(z * 10) / 10) + "倍";
                 } catch (e) { console.warn("[V28.6] ズーム設定失敗", e); }
+            }
+            if (isMain) {   // ★V28.7: マクロ用のカメラがある機種だけトグルを出す
+                if (isVirtual) s4HasMacro = true;
+                else { const id = await s4FindMacroCamera(); s4HasMacro = !!id; }
+                s4UpdateMacroToggle();
             }
             const info = (label || "名前不明") + zoomTxt +
                 (pref === "normal" ? "（通常）" : isVirtual ? "（自動マクロ）" : "（自動マクロ非対応の機種→通常で動作）");
